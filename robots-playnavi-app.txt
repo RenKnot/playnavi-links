@@ -3,4 +3,12 @@ Allow: /
 Disallow: /auth/
 Disallow: /oauth/
 
+User-agent: Amazonbot
+Allow: /$
+Allow: /about
+Allow: /news
+Allow: /press
+Allow: /contact
+Disallow: /
+
 Sitemap: https://playnavi.app/sitemap.xml
