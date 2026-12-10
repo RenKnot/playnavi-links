@@ -636,9 +636,10 @@ export function parseSurveyRead(payload, expectedSlug) {
   if (payload.status !== "ok" || !payload.survey || payload.survey.slug !== expectedSlug) {
     throw new SurveyContractError("invalid survey status");
   }
-  if (![undefined, 1, 2, 3, 4, 5, 6, 7].includes(payload.survey.schema_version)) {
+  if (![undefined, 1, 2, 3, 4, 5, 6, 7, 8].includes(payload.survey.schema_version)) {
     throw new SurveyContractError("unsupported schema version");
   }
+  if (payload.survey.schema_version === 8) return parseSurveyReadV8(payload);
   if (payload.survey.schema_version === 7) {
     const voice = normalizeVoiceV7Definition(payload.survey.questions);
     if (!voice) throw new SurveyContractError("invalid final monthly voice questions");
@@ -770,11 +771,20 @@ export function parseSurveyPreview(payload, expectedSlug) {
   if (!payload || typeof payload !== "object" || payload.status !== "ok") {
     throw new SurveyContractError("invalid preview status");
   }
-  const survey = payload.survey;
+  const rawSurvey = payload.survey;
+  // 版 8 の案内 (ログインの前。get_open_survey_public_v1 は版 8 に schema_version を付けない)。
+  // 問い・称号が一緒に来ても、版 8 の問いとして読める時だけ受け、案内には題・説明・記名式だけを使う (問いは画面に出さない)
+  const isV8Preview = hasOnlyKeys(rawSurvey, ["slug", "title", "description", "schema_version", "identity_mode", "questions", "reward"]) &&
+    [undefined, 8].includes(rawSurvey.schema_version) &&
+    Object.hasOwn(rawSurvey, "questions") && normalizeQuestionsV8(rawSurvey.questions) !== null;
+  const survey = isV8Preview
+    ? Object.fromEntries(Object.entries(rawSurvey).filter(([key]) => !["questions", "reward"].includes(key)))
+    : rawSurvey;
+  if (isV8Preview) survey.schema_version = 8;
   const title = survey?.slug === expectedSlug ? text(survey.title, 120) : null;
   if (!title || !hasOnlyKeys(survey, ["slug", "title", "description", "schema_version", "identity_mode"]) ||
     ![undefined, "identified"].includes(survey.identity_mode) ||
-    ![undefined, 1, 2, 3, 4, 5, 6, 7].includes(survey.schema_version)) {
+    ![undefined, 1, 2, 3, 4, 5, 6, 7, 8].includes(survey.schema_version)) {
     throw new SurveyContractError("invalid survey preview");
   }
   return {
@@ -782,7 +792,7 @@ export function parseSurveyPreview(payload, expectedSlug) {
     description: typeof survey.description === "string"
       ? survey.description.slice(0, 2_000)
       : "",
-    ...([5, 6, 7].includes(survey.schema_version) ? { schemaVersion: survey.schema_version } : {}),
+    ...([5, 6, 7, 8].includes(survey.schema_version) ? { schemaVersion: survey.schema_version } : {}),
     ...(survey.identity_mode === "identified" ? { identityMode: "identified" } : {}),
   };
 }
@@ -1298,4 +1308,274 @@ export function validateAnswers(questions, values) {
     if (entered) answers[question.id] = entered;
   }
   return { answers, missing };
+}
+
+// ---------------------------------------------------------------------------
+// 版 8 (schema_version = 8。TASK-20261201-003 β 第 4 版 12/10)。
+// 契約の正本: playnavi-app docs/design/TASK-20261201-003/beta-v3/survey-v8-contract.md (§1 問い・§2 答え)。
+// 版 1 の形に section (ページ分け)・detail・show_if (出し分け)・scale (横一列の点)・max_select を足した物。
+// DB (survey_questions_are_valid_v8・validate_survey_answers_v8) と同じ決まりで読む。字の長さは DB の char_length と同じく
+// コードポイントで数える。
+const QUESTION_TYPES_V8 = new Set(["single_choice", "multiple_choice", "short_text", "consent", "scale"]);
+const QUESTION_KEYS_V8 = [
+  "id", "type", "label", "required", "section", "detail", "show_if",
+  "options", "min_label", "max_label", "max_select", "max_length",
+];
+const codePointLength = (value) => [...value].length;
+const textV8 = (value, min, max) =>
+  typeof value === "string" && codePointLength(value) >= min && codePointLength(value) <= max ? value : null;
+const isPlainObject = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+
+function normalizeOptionsV8(options, minCount, maxCount, maxLength) {
+  if (!Array.isArray(options) || options.length < minCount || options.length > maxCount) return null;
+  if (options.some((option) => !textV8(option, 1, maxLength))) return null;
+  if (new Set(options).size !== options.length) return null;
+  return options.map((option) => ({ value: option, label: option }));
+}
+
+function normalizeQuestionV8(question, previous) {
+  if (!isPlainObject(question) || !Object.keys(question).every((key) => QUESTION_KEYS_V8.includes(key))) return null;
+  const { id, type } = question;
+  if (typeof id !== "string" || !ID_PATTERN.test(id) || !QUESTION_TYPES_V8.has(type)) return null;
+  const prompt = textV8(question.label, 1, 200);
+  if (!prompt || typeof question.required !== "boolean") return null;
+  if (type === "consent" && question.required !== true) return null;
+
+  const has = (key) => Object.hasOwn(question, key);
+  const section = has("section") ? textV8(question.section, 1, 40) : null;
+  if (has("section") && !section) return null;
+  const detail = has("detail") ? textV8(question.detail, 1, 600) : null;
+  if (has("detail") && !detail) return null;
+
+  let options = [];
+  if (type === "single_choice" || type === "multiple_choice") {
+    options = normalizeOptionsV8(question.options, 2, 20, 100);
+  } else if (type === "scale") {
+    options = normalizeOptionsV8(question.options, 2, 11, 10);
+  } else if (has("options")) {
+    return null;
+  }
+  if (!options) return null;
+
+  let minLabel = null;
+  let maxLabel = null;
+  if (type === "scale") {
+    minLabel = textV8(question.min_label, 1, 30);
+    maxLabel = textV8(question.max_label, 1, 30);
+    if (!minLabel || !maxLabel) return null;
+  } else if (has("min_label") || has("max_label")) {
+    return null;
+  }
+
+  let maxSelect = null;
+  if (has("max_select")) {
+    if (type !== "multiple_choice" || !Number.isInteger(question.max_select) ||
+      question.max_select < 1 || question.max_select > 20) return null;
+    maxSelect = question.max_select;
+  }
+
+  let maxLength = null;
+  if (type === "short_text") {
+    if (!Number.isInteger(question.max_length) || question.max_length < 1 || question.max_length > 500) return null;
+    maxLength = question.max_length;
+  } else if (has("max_length")) {
+    return null;
+  }
+
+  let showIf = null;
+  if (has("show_if")) {
+    const rule = question.show_if;
+    if (!isPlainObject(rule) || Object.keys(rule).length !== 2 ||
+      !Object.hasOwn(rule, "question") || !Object.hasOwn(rule, "any_of")) return null;
+    // 自分より前の single_choice か multiple_choice だけを指せる (後ろ・自分を指す形は落とす)
+    const target = typeof rule.question === "string" ? previous.get(rule.question) : null;
+    if (!target || !["single_choice", "multiple_choice"].includes(target.type)) return null;
+    if (!Array.isArray(rule.any_of) || rule.any_of.length < 1 || rule.any_of.length > 20 ||
+      rule.any_of.some((value) => typeof value !== "string" || !target.options.some((option) => option.value === value))) {
+      return null;
+    }
+    showIf = { question: rule.question, anyOf: [...rule.any_of] };
+  }
+
+  return {
+    id,
+    type,
+    prompt,
+    detail,
+    section,
+    showIf,
+    required: question.required,
+    options,
+    minLabel,
+    maxLabel,
+    maxSelect,
+    maxLength,
+  };
+}
+
+/** 版 8 の問いの配列を読む。決まりに合わなければ null */
+export function normalizeQuestionsV8(rawQuestions) {
+  if (!Array.isArray(rawQuestions) || rawQuestions.length < 1 || rawQuestions.length > 80) return null;
+  const previous = new Map();
+  const questions = [];
+  for (const raw of rawQuestions) {
+    const question = normalizeQuestionV8(raw, previous);
+    if (!question || previous.has(question.id)) return null;
+    previous.set(question.id, question);
+    questions.push(question);
+  }
+  return questions;
+}
+
+function parseSurveyReadV8(payload) {
+  const questions = normalizeQuestionsV8(payload.survey.questions);
+  if (!questions) throw new SurveyContractError("invalid v8 questions");
+  const reward = payload.survey.reward;
+  const titleName = reward === null || reward === undefined ? null : text(reward?.name_ja, 200);
+  if (reward !== null && reward !== undefined && !titleName) throw new SurveyContractError("invalid survey reward");
+  return {
+    status: payload.response ? "already_answered" : "ok",
+    schemaVersion: 8,
+    identityMode: payload.survey.identity_mode === "identified" ? "identified" : "anonymous",
+    title: text(payload.survey.title, 500),
+    description: typeof payload.survey.description === "string"
+      ? payload.survey.description.slice(0, 2_000)
+      : "",
+    questions,
+    rewardEligible: titleName !== null,
+    titleName,
+    titleAwarded: false,
+  };
+}
+
+/** 1 ページ = 続いて同じ section の問い。section の無い問いは前の問いと同じページ */
+export function pagesV8(questions) {
+  const pages = [];
+  for (const question of questions) {
+    const current = pages[pages.length - 1];
+    if (!current || (question.section !== null && question.section !== current.section)) {
+      pages.push({ section: question.section, questions: [question] });
+    } else {
+      current.questions.push(question);
+    }
+  }
+  return pages;
+}
+
+const answerMatches = (target, answer, anyOf) => {
+  if (target.type === "single_choice") return typeof answer === "string" && anyOf.includes(answer);
+  if (target.type === "multiple_choice") {
+    return Array.isArray(answer) && answer.some((item) => typeof item === "string" && anyOf.includes(item));
+  }
+  return false;
+};
+
+/** 見える問いの id の集合。show_if の無い問いはいつも見える。指す問いが見えない・答えが無い時は見えない (連鎖する) */
+export function visibleQuestionIdsV8(questions, values) {
+  const source = isPlainObject(values) ? values : {};
+  const byId = new Map(questions.map((question) => [question.id, question]));
+  const visible = new Set();
+  for (const question of questions) {
+    if (!question.showIf) {
+      visible.add(question.id);
+      continue;
+    }
+    const target = byId.get(question.showIf.question);
+    if (target && visible.has(target.id) && answerMatches(target, source[target.id], question.showIf.anyOf)) {
+      visible.add(question.id);
+    }
+  }
+  return visible;
+}
+
+export function isQuestionVisibleV8(questions, values, id) {
+  return visibleQuestionIdsV8(questions, values).has(id);
+}
+
+export function visibleQuestionsV8(questions, values) {
+  const visible = visibleQuestionIdsV8(questions, values);
+  return questions.filter((question) => visible.has(question.id));
+}
+
+/**
+ * 画面の値 (下書きを含む) から送る答えを組む。見えない問いの答えは外す (下書きには残る)。
+ * 選択肢に無い値・古い下書きの壊れた値は答えていない扱いにし、見える必須の問いなら missing に入れる。
+ */
+export function prepareAnswersV8(questions, rawValues) {
+  const values = isPlainObject(rawValues) ? rawValues : {};
+  const visible = visibleQuestionIdsV8(questions, values);
+  const answers = {};
+  const missing = [];
+  for (const question of questions) {
+    if (!visible.has(question.id)) continue;
+    const value = values[question.id];
+    const optionValues = question.options.map((option) => option.value);
+    let answer;
+    if (question.type === "single_choice" || question.type === "scale") {
+      answer = typeof value === "string" && optionValues.includes(value) ? value : undefined;
+    } else if (question.type === "multiple_choice") {
+      const selected = Array.isArray(value)
+        ? [...new Set(value.filter((item) => typeof item === "string" && optionValues.includes(item)))]
+        : [];
+      const limit = Math.min(question.maxSelect ?? 20, 20);
+      // 上限を超えた古い下書きは、勝手に削らず選び直してもらう
+      answer = selected.length > 0 && selected.length <= limit ? selected : undefined;
+      if (selected.length > limit) {
+        missing.push(question.id);
+        continue;
+      }
+    } else if (question.type === "consent") {
+      answer = value === true ? true : undefined;
+    } else {
+      const entered = typeof value === "string" ? value.trim() : "";
+      answer = entered && codePointLength(entered) <= question.maxLength ? entered : undefined;
+    }
+    if (answer === undefined) {
+      if (question.required) missing.push(question.id);
+      continue;
+    }
+    answers[question.id] = answer;
+  }
+  return { answers, missing };
+}
+
+/** DB validate_survey_answers_v8 と同じ判定 (null = 正しい)。送る前の確かめと試験に使う */
+export function validateSurveyAnswersV8(rawQuestions, answers) {
+  const questions = normalizeQuestionsV8(rawQuestions);
+  if (!questions || !isPlainObject(answers)) return "INVALID_ANSWERS";
+  const byId = new Map(questions.map((question) => [question.id, question]));
+  if (Object.keys(answers).some((key) => !byId.has(key))) return "UNKNOWN_QUESTION";
+  const visible = visibleQuestionIdsV8(questions, answers);
+  if (Object.keys(answers).some((key) => !visible.has(key))) return "HIDDEN_ANSWER";
+  for (const question of questions) {
+    if (!visible.has(question.id)) continue;
+    const present = Object.hasOwn(answers, question.id);
+    if (!present) {
+      if (question.required) return "REQUIRED_ANSWER_MISSING";
+      continue;
+    }
+    const answer = answers[question.id];
+    const optionValues = question.options.map((option) => option.value);
+    if (question.type === "single_choice") {
+      if (typeof answer !== "string" || !optionValues.includes(answer)) return "INVALID_SINGLE_CHOICE";
+    } else if (question.type === "scale") {
+      if (typeof answer !== "string" || !optionValues.includes(answer)) return "INVALID_SCALE";
+    } else if (question.type === "multiple_choice") {
+      if (!Array.isArray(answer)) return "INVALID_MULTIPLE_CHOICE";
+      if (question.required && answer.length === 0) return "REQUIRED_ANSWER_MISSING";
+      if (
+        answer.length > 20 ||
+        (question.maxSelect !== null && answer.length > question.maxSelect) ||
+        answer.some((item) => typeof item !== "string" || !optionValues.includes(item)) ||
+        new Set(answer).size !== answer.length
+      ) return "INVALID_MULTIPLE_CHOICE";
+    } else if (question.type === "consent") {
+      if (answer !== true) return "REQUIRED_ANSWER_MISSING";
+    } else if (
+      typeof answer !== "string" || answer.trim() === "" || codePointLength(answer) > question.maxLength
+    ) {
+      return "INVALID_SHORT_TEXT";
+    }
+  }
+  return null;
 }
