@@ -232,11 +232,64 @@ test("robots.txt is chosen per host: playnavi.app names its sitemap, links keeps
   ]);
   const at = config.rewrites.indexOf(routes[2]);
   assert.ok(at < config.rewrites.indexOf(relay) && at < config.rewrites.findIndex((route) => route.source === "/(.*)"));
+  // TASK-20261206-002 (operator 2026-12-10 Q2 = a): Amazon's training crawler (Amazonbot, ~20k requests/day in
+  // Vercel Bot Management) reads only the pages that introduce PlayNavi (top, about, news, press, contact) — the same
+  // company pages as web/src/lib/company/links.ts isCompanyPagePath. Game and user pages are not re-crawled by it.
+  // Alexa search (Amzn-SearchBot) and user-initiated fetches (Amzn-User) are separate agents and keep the "*" group
+  // (developer.amazon.com/amazonbot). Allow beats Disallow by longest match (RFC 9309 2.2.2), "$" anchors the top page.
   assert.equal(
     await readFile(new URL("../robots-playnavi-app.txt", import.meta.url), "utf8"),
-    "User-agent: *\nAllow: /\nDisallow: /auth/\nDisallow: /oauth/\n\nSitemap: https://playnavi.app/sitemap.xml\n",
+    "User-agent: *\nAllow: /\nDisallow: /auth/\nDisallow: /oauth/\n\n" +
+      "User-agent: Amazonbot\nAllow: /$\nAllow: /about\nAllow: /news\nAllow: /press\nAllow: /contact\nDisallow: /\n\n" +
+      "Sitemap: https://playnavi.app/sitemap.xml\n",
   );
   assert.equal(await readFile(new URL("../robots-links.txt", import.meta.url), "utf8"), "User-agent: *\nAllow: /\n");
+});
+
+// RFC 9309 matching (group by product token, longest match wins, Allow wins a tie, "*" and "$") applied to
+// playnavi.app's robots.txt, so a typo in a path cannot silently close or open pages (TASK-20261206-002).
+function robotsAllows(text, agent, path) {
+  const groups = [];
+  let current = null;
+  let lastWasAgent = false;
+  for (const raw of text.split("\n")) {
+    const line = raw.replace(/#.*$/, "").trim();
+    const m = line.match(/^([A-Za-z-]+)\s*:\s*(.*)$/);
+    if (!m) continue;
+    const key = m[1].toLowerCase();
+    if (key === "user-agent") {
+      if (!lastWasAgent) groups.push((current = { agents: [], rules: [] }));
+      current.agents.push(m[2].toLowerCase());
+      lastWasAgent = true;
+    } else {
+      lastWasAgent = false;
+      if (current && (key === "allow" || key === "disallow")) current.rules.push({ allow: key === "allow", path: m[2] });
+    }
+  }
+  const token = agent.toLowerCase();
+  const group = groups.find((g) => g.agents.includes(token)) ?? groups.find((g) => g.agents.includes("*"));
+  let best = null;
+  for (const rule of group.rules) {
+    const pattern = "^" + rule.path.replace(/[.+?^{}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\\\$$/, "$");
+    if (!new RegExp(pattern.endsWith("$") ? pattern : pattern).test(path)) continue;
+    if (!best || rule.path.length > best.path.length || (rule.path.length === best.path.length && rule.allow)) best = rule;
+  }
+  return best ? best.allow : true;
+}
+
+test("playnavi.app robots.txt: Amazonbot reads only the pages that introduce PlayNavi; other crawlers are unchanged", async () => {
+  const text = await readFile(new URL("../robots-playnavi-app.txt", import.meta.url), "utf8");
+  for (const path of ["/", "/about", "/news", "/news/2026-12-01-launch", "/press", "/press/files/kit.zip", "/contact"]) {
+    assert.equal(robotsAllows(text, "Amazonbot", path), true, `Amazonbot ${path}`);
+  }
+  for (const path of ["/game/1942", "/users/abc", "/catalogs/1", "/recap", "/search?q=mario", "/?ref=x", "/auth/callback"]) {
+    assert.equal(robotsAllows(text, "Amazonbot", path), false, `Amazonbot ${path}`);
+  }
+  for (const agent of ["Googlebot", "GPTBot", "OAI-SearchBot", "ClaudeBot", "Amzn-SearchBot", "Amzn-User"]) {
+    assert.equal(robotsAllows(text, agent, "/game/1942"), true, `${agent} /game`);
+    assert.equal(robotsAllows(text, agent, "/"), true, `${agent} /`);
+    assert.equal(robotsAllows(text, agent, "/auth/callback"), false, `${agent} /auth`);
+  }
 });
 
 test("AI return path receives the SPA and private document headers", async () => {
