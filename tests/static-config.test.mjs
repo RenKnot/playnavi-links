@@ -74,6 +74,9 @@ test("production-only legacy routes and share preview stay ahead of safe fallbac
     "/bluesky-auth/callback",
     "/oauth-client-metadata.json",
     "/bluesky-auth/:path*",
+    // TASK-20261202-003: Xbox のサインインの戻り (Microsoft → playnavi.app → 本番の EF xbox-account)。ほかのホスト・道は止める
+    "/xbox-auth/callback",
+    "/xbox-auth/:path*",
     "/mcp",
     "/mcp/:path*",
     "/ai-auth",
@@ -162,6 +165,17 @@ test("production-only legacy routes and share preview stay ahead of safe fallbac
     assert.equal(fallback.destination, "/api/legacy-route-disabled", source);
   }
   assert.equal(config.rewrites.filter((route) => route.destination.includes("/bluesky-oauth")).length, 3);
+  // Xbox のサインイン (TASK-20261202-003 xbox-design.md「サインインの作り」): Entra の戻り先 https://playnavi.app/xbox-auth/callback だけを
+  // 本番の EF xbox-account/callback へ (住所の欄に Supabase を出さない)。他のホスト・他の道は止める
+  const xbox = config.rewrites.filter((route) => route.source === "/xbox-auth/callback");
+  assert.equal(xbox.length, 1);
+  assert.deepEqual(xbox[0].has, [{ type: "host", value: "playnavi.app" }]);
+  assert.equal(xbox[0].destination, `${steamProject}/functions/v1/xbox-account/callback`);
+  const xboxFallback = config.rewrites.filter((route) => route.source === "/xbox-auth/:path*");
+  assert.deepEqual(xboxFallback.map(({ has, destination }) => ({ has, destination })), [{ has: undefined, destination: "/api/legacy-route-disabled" }]);
+  assert.equal(config.rewrites.filter((route) => route.destination.includes("/xbox-account")).length, 1);
+  const xboxHeaders = Object.fromEntries(config.headers.find((entry) => entry.source === "/xbox-auth/(.*)").headers.map(({ key, value }) => [key, value]));
+  assert.deepEqual(xboxHeaders, { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex, nofollow" });
 
   for (const [source, productionHosts] of Object.entries(productionHostsBySource)) {
     const routes = config.rewrites.filter((route) => route.source === source);

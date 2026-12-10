@@ -71,6 +71,14 @@
       ]
     },
     {
+      "source": "/xbox-auth/(.*)",
+      "headers": [
+        { "key": "Cache-Control", "value": "no-store" },
+        { "key": "Referrer-Policy", "value": "no-referrer" },
+        { "key": "X-Robots-Tag", "value": "noindex, nofollow" }
+      ]
+    },
+    {
       "source": "/mcp(.*)",
       "headers": [
         { "key": "Cache-Control", "value": "no-store" },
@@ -346,6 +354,17 @@
     },
     {
       "source": "/bluesky-auth/:path*",
+      "destination": "/api/legacy-route-disabled"
+    },
+    {
+      "source": "/xbox-auth/callback",
+      "has": [
+        { "type": "host", "value": "playnavi.app" }
+      ],
+      "destination": "https://irbtguncoatqfikctreq.supabase.co/functions/v1/xbox-account/callback"
+    },
+    {
+      "source": "/xbox-auth/:path*",
       "destination": "/api/legacy-route-disabled"
     },
     {
