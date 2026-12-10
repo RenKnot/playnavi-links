@@ -579,3 +579,18 @@ test("playnavi.app/help/chatgpt serves the ChatGPT guide for the published plugi
   assert.match(html, /id="trouble"/);
   assert.match(html, /\/privacy/);
 });
+
+test("Microsoft publisher domain file: playnavi.app serves the Xbox app ID as JSON, not the Web relay (TASK-20261202-003, 12/10)", async () => {
+  // Entra の「ブランドとプロパティ」→ パブリッシャー ドメイン →「新しいドメインの確認」が読むファイル
+  // (learn.microsoft.com howto-configure-publisher-domain 2026-12-05: 住所と Content-Type は application/json か application/json; charset=utf-8)。
+  // アプリケーション ID は本番の App「PlayNavi」(公開の値。サインインの住所にも載る)。STG の App は運営者しか見ないので入れない。
+  const file = await readJson("../.well-known/microsoft-identity-association.json");
+  assert.deepEqual(file, { associatedApplications: [{ applicationId: "37b30cf4-1a1a-4781-869d-d4e6f6722e48" }] });
+  const config = await readJson("../vercel.json");
+  const rule = config.headers.find(({ source }) => source === "/.well-known/microsoft-identity-association.json");
+  assert.equal(rule?.headers.find(({ key }) => key === "Content-Type")?.value, "application/json; charset=utf-8");
+  const { route } = await import("./vercel-routing.mjs");
+  for (const host of ["playnavi.app", "playnavi-links-abc123-masanobu-iwasakis-projects.vercel.app"]) {
+    assert.deepEqual(route(config, new URL("../", import.meta.url), host, "/.well-known/microsoft-identity-association.json"), { kind: "file", file: ".well-known/microsoft-identity-association.json" }, host);
+  }
+});
