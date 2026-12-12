@@ -3,6 +3,8 @@ import {
   parseSubmitResult,
   parseSurveyRead,
   parseSurveyPreview,
+  pagesV8,
+  prepareAnswersV8,
   updateOrderedSelection,
   validateAnswers,
   validateVoiceAnswers,
@@ -10,6 +12,7 @@ import {
   validateVoiceV4Answers,
   validateVoiceV5Answers,
   validateVoiceV7Answers,
+  visibleQuestionIdsV8,
 } from "./survey-contract.mjs";
 
 const elements = {
@@ -71,7 +74,8 @@ function setPage({ title, description, loading = false, descriptionTone = "defau
 }
 
 function hideStates() {
-  elements.view?.classList.remove("survey-in-progress");
+  elements.view?.classList.remove("survey-in-progress", "survey-schema-v8");
+  elements.view?.querySelector(":scope > .survey-v8-meta")?.remove();
   for (const element of [elements.login, elements.form, elements.result, elements.retry]) {
     setVisible(element, false);
   }
@@ -3149,8 +3153,420 @@ async function submitVoiceV7Survey(slug, survey, values, controller, submissionT
   });
 }
 
+// ---------------------------------------------------------------------------
+// 版 8 (schema_version = 8。TASK-20261201-003 12/10 運営者「全部縦積みでボタンが並んでるので、縦に間延びしてる」
+// 「使ってないなら…質問をすべて出さない」「タイトルと導入がごちゃごちゃ」)。
+// 契約: playnavi-app docs/design/TASK-20261201-003/beta-v3/survey-v8-contract.md §4。
+// 1 ページ = 1 つの section。見える問いが 0 のページは飛ばす。scale は横一列の点、短い選択肢は横に並べ、
+// いくつでも選ぶ問いは札 (チップ)。show_if は答えを変えるたびにすぐ反映する。見えない問いの答えは送らない (下書きには残る)。
+const SHORT_CHOICE_MAX_OPTIONS = 5;
+const SHORT_CHOICE_MAX_CHARS = 8;
+let v8FieldCounter = 0;
+
+function v8Header(survey) {
+  const meta = document.createElement("div");
+  meta.className = "survey-v8-meta";
+  if (survey.titleName) {
+    const reward = document.createElement("p");
+    reward.className = "survey-v8-reward";
+    const icon = document.createElement("span");
+    icon.className = "survey-v8-reward-icon";
+    icon.setAttribute("aria-hidden", "true");
+    icon.textContent = "🏅";
+    const copy = document.createElement("span");
+    copy.textContent = `回答で称号「${survey.titleName}」`;
+    reward.append(icon, copy);
+    meta.append(reward);
+  }
+  if (survey.identityMode === "identified") {
+    const note = document.createElement("p");
+    note.className = "survey-v8-identity";
+    note.textContent = "ログインした PlayNavi アカウントで回答します";
+    meta.append(note);
+  }
+  return meta.childElementCount > 0 ? meta : null;
+}
+
+const isShortChoice = (question) =>
+  question.options.length <= SHORT_CHOICE_MAX_OPTIONS &&
+  question.options.every((option) => [...option.label].length <= SHORT_CHOICE_MAX_CHARS);
+
+function v8Legend(fieldset, question) {
+  const legend = document.createElement("legend");
+  legend.id = `v8-legend-${++v8FieldCounter}`;
+  const prompt = document.createElement("span");
+  prompt.className = "question-v8-prompt";
+  legend.append(prompt);
+  if (question.required && question.type !== "consent") {
+    // 「必須」だけが次の行に落ちないよう、問いの最後の 2 字と一緒に折り返さない塊にする
+    const chars = [...question.prompt];
+    const tail = document.createElement("span");
+    tail.className = "question-v8-tail";
+    tail.textContent = chars.slice(-2).join("");
+    const required = document.createElement("span");
+    required.className = "required";
+    required.textContent = "必須";
+    tail.append(required);
+    prompt.textContent = chars.slice(0, -2).join("");
+    legend.append(tail);
+  } else {
+    prompt.textContent = question.prompt;
+  }
+  fieldset.append(legend);
+  if (question.detail) {
+    const detail = document.createElement("p");
+    detail.className = "question-v8-detail";
+    detail.textContent = question.detail;
+    fieldset.append(detail);
+  }
+  return legend;
+}
+
+function v8Choice({ type, name, value, label, checked, className, accessibleName = null, onChange }) {
+  const wrapper = document.createElement("label");
+  wrapper.className = className;
+  const input = document.createElement("input");
+  input.type = type;
+  input.name = name;
+  input.value = value;
+  input.checked = checked;
+  if (accessibleName) input.setAttribute("aria-label", accessibleName);
+  input.addEventListener("change", onChange);
+  const text = document.createElement("span");
+  text.className = "v8-choice-text";
+  text.textContent = label;
+  if (accessibleName) text.setAttribute("aria-hidden", "true");
+  wrapper.append(input, text);
+  return { wrapper, input };
+}
+
+function renderQuestionV8(question, values, onChange) {
+  const fieldset = document.createElement("fieldset");
+  fieldset.className = `question question-card question-v1 question-v8 question-v8-${question.type.replace("_", "-")}`;
+  fieldset.dataset.questionId = question.id;
+  const legend = v8Legend(fieldset, question);
+  const name = `question-${question.id}`;
+
+  if (question.type === "scale") {
+    const group = document.createElement("div");
+    group.className = "v8-scale";
+    group.setAttribute("role", "radiogroup");
+    group.setAttribute("aria-labelledby", legend.id);
+    const points = document.createElement("div");
+    points.className = "v8-scale-points";
+    points.style.setProperty("--v8-points", String(question.options.length));
+    if (question.options.length > 7) points.classList.add("v8-scale-dense");
+    for (const option of question.options) {
+      const { wrapper } = v8Choice({
+        type: "radio",
+        name,
+        value: option.value,
+        label: option.label,
+        checked: values[question.id] === option.value,
+        className: "v8-scale-point",
+        accessibleName: `${option.label} / ${question.minLabel}〜${question.maxLabel}`,
+        onChange: (event) => {
+          values[question.id] = event.currentTarget.value;
+          onChange(question);
+        },
+      });
+      points.append(wrapper);
+    }
+    const ends = document.createElement("div");
+    ends.className = "v8-scale-ends";
+    ends.setAttribute("aria-hidden", "true");
+    const min = document.createElement("span");
+    min.textContent = question.minLabel;
+    const max = document.createElement("span");
+    max.textContent = question.maxLabel;
+    ends.append(min, max);
+    group.append(points, ends);
+    fieldset.append(group);
+    return fieldset;
+  }
+
+  if (question.type === "single_choice") {
+    const horizontal = isShortChoice(question);
+    const group = document.createElement("div");
+    group.className = horizontal ? "v8-pills" : "v8-choice-list";
+    for (const option of question.options) {
+      const { wrapper } = v8Choice({
+        type: "radio",
+        name,
+        value: option.value,
+        label: option.label,
+        checked: values[question.id] === option.value,
+        className: horizontal ? "v8-pill" : "choice v8-choice-row",
+        onChange: (event) => {
+          values[question.id] = event.currentTarget.value;
+          onChange(question);
+        },
+      });
+      group.append(wrapper);
+    }
+    fieldset.append(group);
+    return fieldset;
+  }
+
+  if (question.type === "multiple_choice") {
+    const limit = question.maxSelect;
+    let status = null;
+    if (limit !== null) {
+      status = document.createElement("p");
+      status.className = "v8-select-limit";
+      status.id = `v8-limit-${v8FieldCounter}`;
+      fieldset.setAttribute("aria-describedby", status.id);
+      fieldset.append(status);
+    }
+    const group = document.createElement("div");
+    group.className = "v8-chips";
+    const inputs = [];
+    const current = () => (Array.isArray(values[question.id]) ? values[question.id] : []);
+    const syncLimit = () => {
+      if (limit === null) return;
+      const count = current().filter((item) => question.options.some((option) => option.value === item)).length;
+      status.textContent = count >= limit ? `${limit} 個まで選べます（選び終えました）` : `${limit} 個まで選べます`;
+      for (const input of inputs) input.disabled = !input.checked && count >= limit;
+    };
+    for (const option of question.options) {
+      const { wrapper, input } = v8Choice({
+        type: "checkbox",
+        name,
+        value: option.value,
+        label: option.label,
+        checked: current().includes(option.value),
+        className: "v8-chip",
+        onChange: (event) => {
+          const selected = new Set(current());
+          event.currentTarget.checked ? selected.add(option.value) : selected.delete(option.value);
+          values[question.id] = question.options.map((item) => item.value).filter((item) => selected.has(item));
+          syncLimit();
+          onChange(question);
+        },
+      });
+      inputs.push(input);
+      group.append(wrapper);
+    }
+    fieldset.append(group);
+    syncLimit();
+    return fieldset;
+  }
+
+  if (question.type === "consent") {
+    const { wrapper } = v8Choice({
+      type: "checkbox",
+      name,
+      value: "true",
+      label: "確認しました",
+      checked: values[question.id] === true,
+      className: "choice v8-choice-row",
+      onChange: (event) => {
+        values[question.id] = event.currentTarget.checked;
+        onChange(question);
+      },
+    });
+    fieldset.append(wrapper);
+    return fieldset;
+  }
+
+  const input = document.createElement("textarea");
+  input.name = name;
+  input.rows = 3;
+  input.maxLength = question.maxLength;
+  input.setAttribute("aria-labelledby", legend.id);
+  input.value = typeof values[question.id] === "string" ? values[question.id] : "";
+  const hint = document.createElement("p");
+  hint.className = "hint v8-text-count";
+  const updateCount = () => {
+    hint.textContent = `${[...input.value].length} / ${question.maxLength}文字`;
+  };
+  updateCount();
+  input.addEventListener("input", () => {
+    values[question.id] = input.value;
+    updateCount();
+    onChange(question);
+  });
+  fieldset.append(input, hint);
+  return fieldset;
+}
+
+function createSurveyV8Controller(slug, survey, values) {
+  elements.questions.replaceChildren();
+  const fieldsets = new Map();
+  const pages = pagesV8(survey.questions).map((page, index) => {
+    const element = document.createElement("section");
+    element.className = "survey-step-page survey-v8-page";
+    element.dataset.step = String(index);
+    element.hidden = true;
+    if (page.section) {
+      const heading = document.createElement("h2");
+      heading.className = "survey-v8-section-title";
+      heading.id = `survey-v8-section-${index}`;
+      heading.textContent = page.section;
+      element.setAttribute("aria-labelledby", heading.id);
+      element.append(heading);
+    }
+    elements.questions.append(element);
+    return { ...page, index, element };
+  });
+  let current = 0;
+
+  const visiblePages = (visible) =>
+    pages.filter((page) => page.questions.some((question) => visible.has(question.id)));
+
+  const refresh = () => {
+    const visible = visibleQuestionIdsV8(survey.questions, values);
+    for (const question of survey.questions) {
+      const fieldset = fieldsets.get(question.id);
+      if (fieldset) fieldset.hidden = !visible.has(question.id);
+    }
+    const list = visiblePages(visible);
+    let position = list.findIndex((page) => page.index === current);
+    if (position < 0) {
+      // 今のページの問いが全部見えなくなった時 (古い下書きなど) は、直前の見えるページへ戻す
+      const before = list.filter((page) => page.index < current);
+      const fallback = before[before.length - 1] || list[0];
+      current = fallback.index;
+      position = list.indexOf(fallback);
+      pages.forEach((page) => { page.element.hidden = page.index !== current; });
+    }
+    const stepNumber = position + 1;
+    if (elements.step) elements.step.textContent = `${stepNumber} / ${list.length}`;
+    if (elements.progressLabel) elements.progressLabel.textContent = pages[current].section || "回答の進捗";
+    if (elements.progressBar) {
+      elements.progressBar.style.width = `${Math.round((stepNumber / list.length) * 100)}%`;
+    }
+    elements.progressTrack?.setAttribute("aria-valuemax", String(list.length));
+    elements.progressTrack?.setAttribute("aria-valuenow", String(stepNumber));
+    elements.progressTrack?.setAttribute(
+      "aria-valuetext",
+      `${stepNumber} / ${list.length}${pages[current].section ? ` ${pages[current].section}` : ""}`,
+    );
+    setVisible(elements.back, position > 0);
+    setVisible(elements.next, position < list.length - 1);
+    setVisible(elements.submit, position === list.length - 1);
+    elements.view?.classList.toggle("survey-in-progress", position > 0);
+    return list;
+  };
+
+  const onChange = (question) => {
+    saveDraft(slug, values);
+    fieldsets.get(question.id)?.removeAttribute("aria-invalid");
+    if (question.type !== "short_text") refresh();
+  };
+
+  for (const page of pages) {
+    for (const question of page.questions) {
+      const fieldset = renderQuestionV8(question, values, onChange);
+      fieldsets.set(question.id, fieldset);
+      page.element.append(fieldset);
+    }
+  }
+
+  const clearError = () => {
+    elements.error.textContent = "";
+    setVisible(elements.error, false);
+  };
+  const show = (index) => {
+    current = Math.max(0, Math.min(index, pages.length - 1));
+    pages.forEach((page) => { page.element.hidden = page.index !== current; });
+    refresh();
+    clearError();
+    window.scrollTo({ top: 0, behavior: reducedMotion ? "auto" : "smooth" });
+  };
+  const showError = (id, message) => {
+    const page = pages.find((item) => item.questions.some((question) => question.id === id));
+    if (page && page.index !== current) show(page.index);
+    elements.error.textContent = message;
+    setVisible(elements.error, true);
+    focusQuestion(id);
+  };
+  const markV8Missing = (missing) => {
+    for (const fieldset of fieldsets.values()) {
+      fieldset.removeAttribute("aria-invalid");
+    }
+    for (const id of missing) fieldsets.get(id)?.setAttribute("aria-invalid", "true");
+  };
+
+  elements.back.onclick = () => {
+    const list = visiblePages(visibleQuestionIdsV8(survey.questions, values));
+    const before = list.filter((page) => page.index < current);
+    if (before.length > 0) show(before[before.length - 1].index);
+  };
+  elements.next.onclick = () => {
+    const pageIds = new Set(pages[current].questions.map((question) => question.id));
+    const missing = prepareAnswersV8(survey.questions, values).missing.filter((id) => pageIds.has(id));
+    markV8Missing(missing);
+    if (missing.length > 0) {
+      showError(missing[0], "この画面の必須項目に回答してください。");
+      return;
+    }
+    const list = visiblePages(visibleQuestionIdsV8(survey.questions, values));
+    const after = list.find((page) => page.index > current);
+    if (after) show(after.index);
+  };
+
+  const first = visiblePages(visibleQuestionIdsV8(survey.questions, values))[0];
+  show(first ? first.index : 0);
+  return { show, showError, markMissing: markV8Missing };
+}
+
+async function submitSurveyV8(slug, survey, values, controller, submissionToken) {
+  // 見えない問いの答えは送らない (DB は HIDDEN_ANSWER で落とす)。下書きには残す
+  const result = prepareAnswersV8(survey.questions, values);
+  elements.error.textContent = "";
+  setVisible(elements.error, false);
+  controller.markMissing(result.missing);
+  if (result.missing.length > 0) {
+    controller.showError(result.missing[0], "必須の質問に回答してください。");
+    return;
+  }
+  elements.submit.disabled = true;
+  elements.submit.textContent = "送信しています…";
+  try {
+    const response = await fetch(`/api/surveys/${encodeURIComponent(slug)}/responses`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      credentials: "same-origin",
+      cache: "no-store",
+      referrerPolicy: "no-referrer",
+      body: JSON.stringify({ answers: result.answers, submission_token: submissionToken }),
+    });
+    if (response.status === 401) return loadSurvey(slug);
+    const payload = await response.json();
+    if (response.status === 409) return showSubmitConflict(payload);
+    if ([404, 410].includes(response.status)) return showResult({ status: "closed" });
+    if (!response.ok) throw new Error("submit failed");
+    const parsed = parseSubmitResult(payload);
+    if (["submitted", "already_answered"].includes(parsed.status)) clearDraft(slug);
+    showResult({ ...parsed, identityMode: survey.identityMode });
+  } catch {
+    elements.error.textContent = "回答を送信できませんでした。入力内容はこの画面に保持されています。";
+    setVisible(elements.error, true);
+  } finally {
+    elements.submit.disabled = false;
+    elements.submit.textContent = "回答を送信";
+  }
+}
+
+function showSurveyFormV8(slug, survey) {
+  elements.view?.classList.add("survey-schema-v8");
+  setPage({ title: survey.title, description: survey.description });
+  const meta = v8Header(survey);
+  if (meta) elements.description?.after(meta);
+  const values = readDraft(slug);
+  const submissionToken = legacySubmissionToken(slug);
+  const controller = createSurveyV8Controller(slug, survey, values);
+  elements.form.onsubmit = (event) => {
+    event.preventDefault();
+    submitSurveyV8(slug, survey, values, controller, submissionToken);
+  };
+  setVisible(elements.form, true);
+}
+
 function showSurveyForm(slug, survey) {
   hideStates();
+  if (survey.schemaVersion === 8) return showSurveyFormV8(slug, survey);
   elements.view?.classList.toggle("survey-schema-v5", [5, 6, 7].includes(survey.schemaVersion));
   elements.view?.classList.toggle("survey-schema-v6", [6, 7].includes(survey.schemaVersion));
   setPage({

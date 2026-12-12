@@ -416,6 +416,142 @@ textarea {
   .nested-question { padding: 12px 0; }
 }
 
+/*
+ * 版 8 (schema_version = 8。TASK-20261201-003 12/10)。頭は短い題・説明 (改行そのまま)・称号の札・記名式の小さい補足。
+ * scale は横一列の点 (等幅)・短い 1 つ選ぶ問いは横に並べた札・いくつでも選ぶ問いは折り返す札 (チップ)。
+ */
+.survey-schema-v8 > .survey-logo { width: 112px; margin: 0 0 20px; }
+.survey-schema-v8 > #survey-title {
+  margin-bottom: 10px;
+  font-size: 24px;
+  line-height: 1.4;
+  letter-spacing: 0;
+  text-align: left;
+  text-wrap: pretty;
+  word-break: normal;
+}
+.survey-schema-v8 > #survey-title::after { display: none; }
+.survey-schema-v8 > #survey-description {
+  min-height: 0;
+  margin-bottom: 14px;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.75;
+  text-align: left;
+  white-space: pre-line;
+}
+.survey-v8-meta { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin: 0 0 20px; }
+.survey-v8-meta p { margin: 0; }
+.survey-v8-reward {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  padding: 6px 12px 6px 10px;
+  border-radius: 999px;
+  color: var(--primary-dark);
+  background: #e6f6f8;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+.survey-v8-reward-icon { font-size: 14px; line-height: 1; }
+.survey-v8-identity { color: var(--muted); font-size: 12px; line-height: 1.5; }
+.survey-schema-v8 .survey-progress-copy { gap: 12px; }
+.survey-schema-v8 #survey-progress-label { overflow: hidden; color: var(--primary-dark); text-overflow: ellipsis; white-space: nowrap; }
+.survey-v8-page { gap: 12px; }
+.survey-v8-section-title { margin: 4px 0 2px; color: #1a2c32; font-size: 19px; line-height: 1.45; text-align: left; }
+.question-v8 { padding: 18px 16px 16px; box-shadow: none; }
+.question-v8[hidden] { display: none; }
+.question-v8 > legend { margin-bottom: 12px; font-size: 15px; line-height: 1.6; }
+.question-v8 > legend .required { margin-left: 6px; font-size: 11px; }
+.question-v8-tail { white-space: nowrap; }
+.question-v8-detail { margin: -4px 0 12px; color: var(--muted); font-size: 13px; line-height: 1.65; white-space: pre-line; }
+.question-v8 .v8-choice-row { margin: 8px 0 0; }
+.question-v8 .v8-choice-row:first-child { margin-top: 0; }
+.question-v8 textarea { margin-top: 0; }
+.v8-text-count { margin: 6px 0 0; font-size: 12px; text-align: right; }
+
+/* 隠したラジオ・チェックは押せる札 (label) で見せる。読み上げとキーボードは input のまま */
+.v8-scale-point input, .v8-pill input, .v8-chip input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.v8-scale-point, .v8-pill, .v8-chip { position: relative; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.v8-scale-point:has(input:focus-visible), .v8-pill:has(input:focus-visible), .v8-chip:has(input:focus-visible) {
+  outline: 3px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.v8-scale-points { display: grid; grid-template-columns: repeat(var(--v8-points, 5), minmax(0, 1fr)); gap: 6px; }
+.v8-scale-points.v8-scale-dense { gap: 3px; }
+.v8-scale-point {
+  display: grid;
+  min-height: 48px;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--text);
+  background: #f7fafb;
+  font-size: 16px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  transition: background-color .12s ease, border-color .12s ease, color .12s ease;
+}
+.v8-scale-dense .v8-scale-point { border-radius: 8px; font-size: 15px; }
+.v8-scale-point:hover { border-color: var(--primary); }
+.v8-scale-point:has(input:checked) { border-color: var(--primary-dark); color: #fff; background: var(--primary-dark); }
+.v8-scale-ends { display: flex; justify-content: space-between; gap: 12px; margin-top: 8px; color: var(--muted); font-size: 12px; line-height: 1.45; }
+.v8-scale-ends span { max-width: 48%; }
+.v8-scale-ends span:last-child { text-align: right; }
+
+.v8-pills, .v8-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.v8-pill, .v8-chip {
+  display: inline-flex;
+  max-width: 100%;
+  min-height: 44px;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 16px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text);
+  background: #f7fafb;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  transition: background-color .12s ease, border-color .12s ease, color .12s ease;
+}
+.v8-pill { min-width: 72px; justify-content: center; }
+.v8-pill:hover, .v8-chip:hover { border-color: var(--primary); }
+.v8-pill:has(input:checked) { border-color: var(--primary-dark); color: #fff; background: var(--primary-dark); }
+.v8-chip { padding-left: 12px; }
+.v8-chip::before {
+  content: "";
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  border: 1.5px solid #9fb4ba;
+  border-radius: 5px;
+  background: #fff;
+}
+.v8-chip:has(input:checked) { border-color: var(--primary-dark); color: var(--primary-dark); background: #e6f6f8; }
+.v8-chip:has(input:checked)::before {
+  border-color: var(--primary-dark);
+  background: var(--primary-dark) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='%23fff' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 14px no-repeat;
+}
+.v8-chip:has(input:disabled) { cursor: not-allowed; opacity: .45; }
+.v8-select-limit { margin: -6px 0 10px; color: var(--muted); font-size: 12px; }
+
+@media (max-width: 520px) {
+  .survey-schema-v8.survey-in-progress > .survey-v8-meta { display: none; }
+  .survey-schema-v8 > #survey-title { font-size: 22px; }
+  .question-v8 { padding: 16px 12px 14px; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
 }
