@@ -1387,9 +1387,10 @@ function normalizeQuestionV8(question, previous) {
     const rule = question.show_if;
     if (!isPlainObject(rule) || Object.keys(rule).length !== 2 ||
       !Object.hasOwn(rule, "question") || !Object.hasOwn(rule, "any_of")) return null;
-    // 自分より前の single_choice か multiple_choice だけを指せる (後ろ・自分を指す形は落とす)
+    // 自分より前の single_choice・multiple_choice・scale だけを指せる (後ろ・自分を指す形は落とす)。
+    // scale は点の字 (例 "1"〜"3") を any_of に書く (12/13 運営者 ts 1797165612.880619「満足度低い（3以下）の人は」)
     const target = typeof rule.question === "string" ? previous.get(rule.question) : null;
-    if (!target || !["single_choice", "multiple_choice"].includes(target.type)) return null;
+    if (!target || !["single_choice", "multiple_choice", "scale"].includes(target.type)) return null;
     if (!Array.isArray(rule.any_of) || rule.any_of.length < 1 || rule.any_of.length > 20 ||
       rule.any_of.some((value) => typeof value !== "string" || !target.options.some((option) => option.value === value))) {
       return null;
@@ -1463,7 +1464,7 @@ export function pagesV8(questions) {
 }
 
 const answerMatches = (target, answer, anyOf) => {
-  if (target.type === "single_choice") return typeof answer === "string" && anyOf.includes(answer);
+  if (target.type === "single_choice" || target.type === "scale") return typeof answer === "string" && anyOf.includes(answer);
   if (target.type === "multiple_choice") {
     return Array.isArray(answer) && answer.some((item) => typeof item === "string" && anyOf.includes(item));
   }

@@ -119,7 +119,8 @@ test("版 8 の決まりに合わない問いは読まない (DB の CHECK と�
     "max_select 0": replaceQuestion("used_features", { max_select: 0 }),
     "show_if が後ろを指す": replaceQuestion("phone", { show_if: { question: "diag_count", any_of: ["多い"] } }),
     "show_if が自分を指す": replaceQuestion("diag_count", { show_if: { question: "diag_count", any_of: ["多い"] } }),
-    "show_if が scale を指す": replaceQuestion("diag_count", { show_if: { question: "diag_ease", any_of: ["1"] } }),
+    "show_if が scale の無い点を指す": replaceQuestion("diag_count", { show_if: { question: "diag_ease", any_of: ["6"] } }),
+    "show_if が scale の点を数で書く": replaceQuestion("diag_count", { show_if: { question: "diag_ease", any_of: [1] } }),
     "show_if が無い id": replaceQuestion("diag_count", { show_if: { question: "nope", any_of: ["x"] } }),
     "show_if の any_of が選択肢に無い": replaceQuestion("diag_count", { show_if: { question: "used_features", any_of: ["Steam"] } }),
     "show_if の any_of が空": replaceQuestion("diag_count", { show_if: { question: "used_features", any_of: [] } }),
@@ -174,6 +175,26 @@ test("見えるかの決まり: 指す問いの答え・連鎖", () => {
   assert.equal(isQuestionVisibleV8(questions, {
     used_features: ["ゲーマータイプ診断"], diag_result_fit: ["とても合っていた"],
   }, "diag_result_good"), false);
+});
+
+test("見えるかの決まり: scale の点で出し分ける (12/13 絵の満足度が 3 以下の人だけに理由を聞く)", () => {
+  const questions = normalizeQuestionsV8(replaceQuestion("diag_count", {
+    show_if: { question: "diag_ease", any_of: ["1", "2", "3"] },
+  }));
+  assert.notEqual(questions, null);
+  const visible = (values) => isQuestionVisibleV8(questions, values, "diag_count");
+  const used = { used_features: ["ゲーマータイプ診断"] };
+  assert.equal(visible({ ...used, diag_ease: "1" }), true);
+  assert.equal(visible({ ...used, diag_ease: "3" }), true);
+  assert.equal(visible({ ...used, diag_ease: "4" }), false);
+  assert.equal(visible({ ...used, diag_ease: "5" }), false);
+  // 点を選んでいない・数で入っている・指す問い (診断の問い) が見えない時は見えない
+  assert.equal(visible(used), false);
+  assert.equal(visible({ ...used, diag_ease: 2 }), false);
+  assert.equal(visible({ used_features: ["ラウンジ"], diag_ease: "2" }), false);
+  // 送る答え: 4 点の時は、下書きに残った理由の答えを送らない
+  const result = prepareAnswersV8(questions, { agree_notice: true, ...used, phone: "iPhone", diag_ease: "4", diag_count: "多い", recommend: "7" });
+  assert.equal(Object.hasOwn(result.answers, "diag_count"), false);
 });
 
 test("送る答え: 見えない問いを外し、見える必須だけを求める。DB と同じ判定で通る", () => {
