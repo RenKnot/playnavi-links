@@ -237,7 +237,9 @@ async function runMobileFlow(browser, fixture, device) {
         assert.equal(await page.locator("#survey-error").isVisible(), true);
       }
 
-      const choices = page.locator('.voice-step-page input[type="radio"][value="medium"]');
+      // 12/10 の版 8 (横の 5 段階) は、丸を 1 画素の見えない物にして札 (label) を押させる形 (assets/site.css .compact-options)。
+      // 人が押すのは札なので、試験も札を押す (TASK-20261219-002: 見えない丸を直に押して、幅 412 で札に阻まれて落ちていた)
+      const choices = page.locator('.voice-step-page label.choice:has(input[type="radio"][value="medium"])');
       const choiceCount = await choices.count();
       assert.ok(choiceCount >= 3 && choiceCount <= 4, "each category exposes its bounded feature set");
       const initialScroll = await page.evaluate(() => window.scrollY);

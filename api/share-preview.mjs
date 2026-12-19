@@ -2,14 +2,18 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   GENERIC_CARD,
+  isPersonBrowser,
   largeCardImageUrl,
+  personWebDestination,
   PREVIEW_META_URL,
   previewTarget,
   renderPreviewHtml,
   SHARE_VIEW_URL,
   shareViewParam,
+  SHORT_LINK_RESOLVE_URL,
   validCard,
   validShareView,
+  webOriginFromTemplate,
 } from "./_lib/share-preview.mjs";
 
 const TEMPLATE_PATH = join(process.cwd(), "link.html");
@@ -27,6 +31,19 @@ const DOCUMENT_HEADERS = {
   "X-Robots-Tag": "noindex, nofollow",
   "X-Content-Type-Options": "nosniff",
 };
+
+// 人を Web へ移す応答。人ごと・端末ごとに違うので共有の置き場に残さない。参照元は今までどおり渡さない
+const REDIRECT_HEADERS = {
+  "Cache-Control": "no-store",
+  "Referrer-Policy": "no-referrer",
+  "X-Robots-Tag": "noindex, nofollow",
+  "X-Content-Type-Options": "nosniff",
+  Vary: "User-Agent",
+};
+
+function single(value) {
+  return typeof value === "string" ? value : null;
+}
 
 async function fetchCard(target, fetchImpl, metaUrl) {
   const url = new URL(metaUrl);
@@ -69,6 +86,7 @@ export function createSharePreviewHandler({
   readTemplate = () => readFile(TEMPLATE_PATH, "utf8"),
   metaUrl = PREVIEW_META_URL,
   viewUrl = SHARE_VIEW_URL,
+  resolveUrl = SHORT_LINK_RESOLVE_URL,
 } = {}) {
   return async function handler(request, response) {
     if (request.method !== "GET") {
@@ -84,6 +102,22 @@ export function createSharePreviewHandler({
     }
 
     const target = previewTarget(request);
+    // TASK-20261219-002: 人のブラウザは、カードと記録の EF を待たず、短縮リンクの EF だけを聞いて Web のその画面へすぐ移す。
+    // 移せない時は下の今までの HTML (ページの JS が聞き直し、失敗の画面も今までどおり)
+    if (isPersonBrowser(single(request.headers?.["user-agent"]))) {
+      const destination = await personWebDestination(target, webOriginFromTemplate(template), {
+        fetchImpl,
+        resolveUrl,
+        timeoutMs: UPSTREAM_TIMEOUT_MS,
+      });
+      if (destination) {
+        for (const [name, value] of Object.entries(REDIRECT_HEADERS)) {
+          response.setHeader(name, value);
+        }
+        response.setHeader("Location", destination);
+        return response.status(302).send("");
+      }
+    }
     const viewParam = shareViewParam(target);
     const [card, shareView] = await Promise.all([
       target?.upstreamParam ? fetchCard(target, fetchImpl, metaUrl) : null,
