@@ -227,7 +227,11 @@ export async function resolveShortLink(code, options = {}) {
 
   const fetchImpl = options.fetchImpl || globalThis.fetch;
   const resolverUrl = options.resolverUrl || SHORT_LINK_RESOLVER_URL;
-  const url = `${resolverUrl}/${encodeURIComponent(code)}`;
+  // TASK-20261219-002: the server (api/share-preview.mjs) calls the Edge Function itself, whose
+  // contract is `?code=` (the same URL vercel.json rewrites /api/share-links/:code to)
+  const url = options.queryStyle
+    ? `${resolverUrl}?code=${encodeURIComponent(code)}`
+    : `${resolverUrl}/${encodeURIComponent(code)}`;
 
   let response;
   try {

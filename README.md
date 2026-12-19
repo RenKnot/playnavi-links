@@ -36,6 +36,18 @@ public Web = Vercel `playnavi-links` → Deployments → the previous one →
 Instant Rollback. See `docs/web-gateway-preparation.md` and
 `tests/web-gateway.test.mjs`.
 
+People tapping a shared link go straight to the Web page (TASK-20261219-002).
+`api/share-preview.mjs` checks the User-Agent: a person's browser (including
+the in-app browsers of X, LINE and Instagram) gets a `302` to the same
+destination `assets/app.mjs` would pick (`webHandoffUrl`, `via=share`). For a
+short link it asks only the Edge Function `short-links-resolve` (`?code=`) and
+skips the card and record functions. SNS card fetchers (`Twitterbot`,
+`facebookexternalhit`, `(compatible; …)` and similar) still get the card HTML.
+If the link cannot be resolved, or `link.html` has no Web origin, people get
+the old relay page. A misread User-Agent fails safely: a person sees the old
+relay page, and a fetcher reaches the Web page, which has its own OG tags. See
+`tests/share-preview-person-redirect.test.mjs`.
+
 When the relay moves a shared link to the Web it appends `via=share` after the
 canonical query (`webHandoffUrl` in `assets/link-routing.mjs`); the links home
 and the `/help` pages link to the Web top with `via=links`. App, universal and

@@ -1,4 +1,9 @@
-import { canonicalTargetFromPath, isValidShortCode } from "../../assets/link-routing.mjs";
+import {
+  canonicalTargetFromPath,
+  isValidShortCode,
+  resolveShortLink,
+  webHandoffUrl,
+} from "../../assets/link-routing.mjs";
 import { largeImageUrl, validLarge } from "./og-large.mjs";
 
 export const PREVIEW_META_URL =
@@ -6,6 +11,54 @@ export const PREVIEW_META_URL =
 
 // TASK-20261017-002 r5: 記録のページの中身 (EF share-view)。リンクカードの EF と同じプロジェクト
 export const SHARE_VIEW_URL = PREVIEW_META_URL.replace(/\/share-preview-meta$/, "/share-view");
+
+// ---- TASK-20261219-002: 人のブラウザは、中継のページを出さずに Web のその画面へすぐ移す ----
+// 2026-12-19 運営者 (ts 1797643870.334259)「SNSとかでリンクカードタップすると…『リンクを開いてます』的な画面で
+// 結構待たされるのがだるい…遷移したらすぐ肝心の中身が開いて欲しい」。
+// 前の流れ (人も SNS の読み取りの係も同じ): ① この関数がカードの EF と記録の EF を待ってから HTML を返す →
+// ② ページの JS を読み込む → ③ ブラウザが短縮リンクの EF を聞く → ④ Web へ移る。人は ①〜③ の間ずっと中継の画面を見ていた
+// (Web 版がある時、記録の中身は描かない = assets/app.mjs start)。
+// 新しい流れ (人のブラウザだけ): この関数が短縮リンクの EF だけを聞き、302 で Web のその画面へ移す
+// (行き先は assets/app.mjs openShortLink・openCanonicalTarget と同じ webHandoffUrl = 同じ住所 + via=share)。
+// SNS の読み取りの係には今までどおりカードの HTML を返す。見分けを誤った時も、
+// 人 → 今までの中継の画面 (遅いだけ)・係 → Web の画面の OG (Web のページも og:title・og:image を持つ) で、壊れない
+export const SHORT_LINK_RESOLVE_URL = PREVIEW_META_URL.replace(/\/share-preview-meta$/, "/short-links-resolve");
+
+// リンクのカードを作るために読む係 (X・LINE・Discord・Slack・Bluesky・Meta・iMessage・検索) の目印。
+// "(compatible;" は Discordbot・Bluesky Cardyb・Linespider・Line-Crawler など多くの係が使う書き方 (今の人のブラウザは使わない)
+const PREVIEW_FETCHER_UA =
+  /\(compatible;|bot\b|bot\/|crawl|spider|slurp|preview|facebookexternalhit|facebot|line-poker|embedly|iframely|whatsapp|telegram|skype|vkshare|cardyb|summaly|mastodon|misskey|pleroma|akkoma|hatena|validator|lighthouse|headless/i;
+// 人のブラウザ (アプリの中のブラウザ = X・LINE・Instagram なども含む) の頭の形
+const PERSON_BROWSER_UA = /^Mozilla\/5\.0 \((?:iPhone|iPad|iPod|Linux|Android|Windows NT|Macintosh|X11|CrOS)\b/;
+
+export function isPersonBrowser(userAgent) {
+  return typeof userAgent === "string" &&
+    PERSON_BROWSER_UA.test(userAgent) &&
+    !PREVIEW_FETCHER_UA.test(userAgent);
+}
+
+// Web 版の住所は link.html の <meta name="pn-web-origin"> だけを正にする (assets/app.mjs が読む物と同じ)
+export function webOriginFromTemplate(template) {
+  return /<meta name="pn-web-origin" content="([^"]*)">/.exec(template)?.[1] ?? "";
+}
+
+// 人を移す先の Web の住所。移せない時 (Web 版が無い・短縮リンクが見つからない・EF が答えない) は null = 今までの HTML
+export async function personWebDestination(target, webOrigin, { fetchImpl, resolveUrl, timeoutMs }) {
+  if (!target?.upstreamParam || !webOrigin) return null;
+  if (target.upstreamParam === "path") return webHandoffUrl(target.upstreamValue, webOrigin);
+  if (target.upstreamParam !== "code") return null;
+  try {
+    const resolved = await resolveShortLink(target.upstreamValue, {
+      fetchImpl,
+      resolverUrl: resolveUrl,
+      queryStyle: true,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    return webHandoffUrl(resolved.canonicalPath, webOrigin);
+  } catch {
+    return null;
+  }
+}
 
 // 小さいカード (summary) の絵の決まり (TASK-20261023-003 10/30「アップしてすぐシェアしたら…謎のカードしか出なかった」の類件):
 // X の小さいカードの絵は 144×144 以上が要る。前の代わりの絵 logo.png は 200×35 で、X は灰色の仮のカードにしていた。
