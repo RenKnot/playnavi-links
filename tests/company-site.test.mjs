@@ -150,7 +150,8 @@ test("links.playnavilab.com is unaffected by the old-domain rules", () => {
   assert.equal(at(host, "/game/42").destination, "/api/share-preview?kind=game&id=42");
   assert.equal(at(host, "/a").file, "link.html");
   assert.equal(at(host, "/robots.txt").file, "robots-links.txt");
-  for (const path of ["/", "/home", "/news", "/press", "/contact", "/privacypolicy", "/new-page", "/unknown"]) assert.equal(at(host, path).file, "link.html", path);
+  // "/" is not here: since TASK-20261221-004 the links root is a 301 to the Web top (tests/search-entry.test.mjs)
+  for (const path of ["/home", "/news", "/press", "/contact", "/privacypolicy", "/new-page", "/unknown"]) assert.equal(at(host, path).file, "link.html", path);
   assert.equal(at(host, "/privacy").file, "privacy.html");
   // the legal pages are served on every host like /privacy (same rule shape)
   assert.equal(at(host, "/terms").file, "terms.html");
