@@ -254,6 +254,22 @@
       "statusCode": 301
     },
     {
+      "source": "/:path(.*)",
+      "has": [
+        { "type": "host", "value": { "re": "^www\\.playnavi\\.app$" } }
+      ],
+      "destination": "https://playnavi.app/:path*",
+      "statusCode": 301
+    },
+    {
+      "source": "/",
+      "has": [
+        { "type": "host", "value": { "re": "^(?:links\\.playnavilab\\.com|playnavi-links\\.vercel\\.app)$" } }
+      ],
+      "destination": "https://playnavi.app/",
+      "statusCode": 301
+    },
+    {
       "source": "/privacypolicy",
       "has": [
         { "type": "host", "value": "playnavi.app" }
