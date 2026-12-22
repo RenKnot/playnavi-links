@@ -85,7 +85,7 @@ test("TEMPORARY legal-page exception: old hosts answer 200 with the single copy 
   assert.deepEqual(config.rewrites.slice(0, 3), Object.entries(LEGAL).map(([source, file]) => ({ source, has: OLD_HOST, destination: `/${file}` })));
   // one copy per page (no duplicate files) with the canonical address on playnavi.app inside
   const html = (await readdir(ROOT)).filter((name) => name.endsWith(".html")).sort();
-  assert.deepEqual(html, ["help-chatgpt.html", "help-claude.html", "legal.html", "link.html", "privacy.html", "terms.html"]);
+  assert.deepEqual(html, ["help-ai-data.html", "help-chatgpt.html", "help-claude.html", "legal.html", "link.html", "privacy.html", "terms.html"]);
   for (const [path, file] of Object.entries(LEGAL)) {
     const page = await read(file);
     assert.equal(page.match(/<link rel="canonical"[^>]*>/g)?.join(), `<link rel="canonical" href="${NEW}${NEW_LEGAL_PATH[path]}">`, file);
