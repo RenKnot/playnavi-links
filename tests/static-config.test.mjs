@@ -77,6 +77,9 @@ test("production-only legacy routes and share preview stay ahead of safe fallbac
     // TASK-20261202-003: Xbox のサインインの戻り (Microsoft → playnavi.app → 本番の EF xbox-account)。ほかのホスト・道は止める
     "/xbox-auth/callback",
     "/xbox-auth/:path*",
+    // TASK-20261222-004: Google (Gemini) 用の接続口。/mcp/:path* より先に決まる
+    "/mcp/gemini/v1",
+    "/mcp/gemini/v1/:path*",
     "/mcp",
     "/mcp/:path*",
     "/ai-auth",
@@ -104,6 +107,7 @@ test("production-only legacy routes and share preview stay ahead of safe fallbac
     "/legal",
     "/help/claude",
     "/help/chatgpt",
+    "/help/ai-data",
     // TASK-20261107-002: robots.txt per host (playnavi.app and its check deployments / everything else)
     "/robots.txt",
     "/robots.txt",
@@ -484,7 +488,7 @@ test("playnavi.app/privacy serves the full privacy policy, including the AI conn
   for (const s of ["<title>プライバシーポリシー | PlayNavi</title>", "PlayNavi Lab", "6-2. AI サービスとの連携", "(4) 保持期間", "Connecting AI services", "contact@playnavilab.com"]) assert.ok(page.includes(s), s);
   // 10/29 (TASK-20261028-005): 10/25 の改定 (6-1 に PlayNavi AI・画像から取り込む機能で送る物) を写す。
   // Squarespace が動いている間は scripts/check-legal-copies.mjs で公式 www.playnavilab.com/privacypolicy と比べる (README「Company site」)
-  for (const s of ["最終更新日：2026年12月16日", "(1) PlayNavi AI（話して、または文字を入力して操作を頼む機能）", "(3) 画像から取り込む機能", "これらの機能でも、メールアドレスやパスワードをAIサービスへ送信しません。"]) assert.ok(page.includes(s), s);
+  for (const s of ["最終更新日：2026年12月22日", "(1) PlayNavi AI（話して、または文字を入力して操作を頼む機能）", "(3) 画像から取り込む機能", "これらの機能でも、メールアドレスやパスワードをAIサービスへ送信しません。"]) assert.ok(page.includes(s), s);
   // 11/27 (TASK-20261118-006): Steam の規約 (steamcommunity.com/dev/apiterms §2) が求める「保存する Steam のデータを知らせる」「保存する国をポリシーに書く」を満たす段
   for (const s of ["Steam 連携で取得する情報", "Steam Web API", "所有ゲームの一覧", "日本（東京）のデータベースに保存します"]) assert.ok(page.includes(s), s);
   assert.doesNotMatch(page, /<script/i);
@@ -593,4 +597,33 @@ test("Microsoft publisher domain file: playnavi.app serves the Xbox app ID as JS
   for (const host of ["playnavi.app", "playnavi-links-abc123-masanobu-iwasakis-projects.vercel.app"]) {
     assert.deepEqual(route(config, new URL("../", import.meta.url), host, "/.well-known/microsoft-identity-association.json"), { kind: "file", file: ".well-known/microsoft-identity-association.json" }, host);
   }
+});
+
+test("Google (Gemini) の接続口: playnavi.app だけが mcp-gemini へ届き、/mcp/:path* より先に決まる・ほかのホストは止まる (TASK-20261222-004)", async () => {
+  const { rewrites } = await readJson("../vercel.json");
+  const at = (source, host) => rewrites.findIndex((r) => r.source === source && (host ? r.has?.[0]?.value === host : !r.has));
+  const wide = at("/mcp/:path*", "playnavi.app");
+  for (const source of ["/mcp/gemini/v1", "/mcp/gemini/v1/:path*"]) {
+    const i = at(source, "playnavi.app");
+    assert.ok(i >= 0 && i < wide, source);
+    assert.match(rewrites[i].destination, /^https:\/\/[a-z]+\.supabase\.co\/functions\/v1\/mcp-gemini\/site\/playnavi\.app(\/:path\*)?$/, source);
+    assert.equal(at(source), -1, "no rule for other hosts: they fall into /mcp/:path* and stop");
+  }
+  assert.equal(rewrites[at("/mcp/:path*")].destination, "/api/legacy-route-disabled");
+});
+
+test("プライバシーポリシーの AI 連携が Google を提供先に含み、渡さない物とデータの消し方の案内を持つ (TASK-20261222-004。Google の Connected Apps の規約)", async () => {
+  const page = await readFile(new URL("../privacy.html", import.meta.url), "utf8");
+  for (const s of [
+    "OpenAI 社の ChatGPT、Anthropic 社の Claude、Google 社の Gemini",
+    "提供事業者（OpenAI 社、Anthropic 社、Google 社）に限ります",
+    "Google 社の Gemini へは、上の項目のうち、写真、プロフィール診断、非公開メモと非公開タグを提供しません。",
+    "(OpenAI, Anthropic or Google)", "Google's Gemini never receives photos",
+    'href="/help/ai-data"',
+  ]) assert.ok(page.includes(s), s);
+  const { rewrites } = await readJson("../vercel.json");
+  assert.equal(rewrites.find((r) => r.source === "/help/ai-data")?.destination, "/help-ai-data.html");
+  const help = await readFile(new URL("../help-ai-data.html", import.meta.url), "utf8");
+  for (const s of ["連携を解除する", "このプレイログを削除", "退会する", "contact@playnavilab.com", 'id="english"', "Delete your account"]) assert.ok(help.includes(s), s);
+  assert.doesNotMatch(help, /<script/i);
 });

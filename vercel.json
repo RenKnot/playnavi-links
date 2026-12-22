@@ -391,6 +391,20 @@
       "destination": "/api/legacy-route-disabled"
     },
     {
+      "source": "/mcp/gemini/v1",
+      "has": [
+        { "type": "host", "value": "playnavi.app" }
+      ],
+      "destination": "https://irbtguncoatqfikctreq.supabase.co/functions/v1/mcp-gemini/site/playnavi.app"
+    },
+    {
+      "source": "/mcp/gemini/v1/:path*",
+      "has": [
+        { "type": "host", "value": "playnavi.app" }
+      ],
+      "destination": "https://irbtguncoatqfikctreq.supabase.co/functions/v1/mcp-gemini/site/playnavi.app/:path*"
+    },
+    {
       "source": "/mcp",
       "has": [
         { "type": "host", "value": "playnavi.app" }
@@ -529,6 +543,10 @@
     {
       "source": "/help/chatgpt",
       "destination": "/help-chatgpt.html"
+    },
+    {
+      "source": "/help/ai-data",
+      "destination": "/help-ai-data.html"
     },
     {
       "source": "/robots.txt",

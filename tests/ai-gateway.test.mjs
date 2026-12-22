@@ -45,12 +45,16 @@ test("playnavi.app sends /mcp and /ai-auth to the same production project as ai.
   const prodBase = new URL(gw.rewrites[0].destination).origin;
   const ai = root.rewrites.filter((r) => /^\/(mcp|ai-auth)/.test(r.source) && r.has);
   assert.deepEqual(ai.map((r) => [r.source, r.has]), [
+    ["/mcp/gemini/v1", [{ type: "host", value: "playnavi.app" }]],
+    ["/mcp/gemini/v1/:path*", [{ type: "host", value: "playnavi.app" }]],
     ["/mcp", [{ type: "host", value: "playnavi.app" }]],
     ["/mcp/:path*", [{ type: "host", value: "playnavi.app" }]],
     ["/ai-auth", [{ type: "host", value: "playnavi.app" }]],
     ["/ai-auth/:path*", [{ type: "host", value: "playnavi.app" }]],
   ]);
   assert.deepEqual(ai.map((r) => r.destination), [
+    `${prodBase}/functions/v1/mcp-gemini/site/playnavi.app`,
+    `${prodBase}/functions/v1/mcp-gemini/site/playnavi.app/:path*`,
     `${prodBase}/functions/v1/mcp/site/playnavi.app`,
     `${prodBase}/functions/v1/mcp/site/playnavi.app/:path*`,
     `${prodBase}/functions/v1/ai-oauth/site/playnavi.app`,
