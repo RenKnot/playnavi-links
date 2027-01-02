@@ -65,11 +65,29 @@ test("reserved paths stay on links; Web pages go through the relay", () => {
   }
 });
 
-test("relayed responses are never cached by links (the Web has per-user pages)", () => {
+// TASK-20261231-003: links が貯めてよいのは、Web に同梱した絵の置き場 (playnavi-app web/src/lib/http/staticArt.ts の LONG_LIVED_ART と同じ) だけ。
+// 前は絵も貯めず、1 枚ごとに中継と本体の 2 回数わっていた (Vercel の料金は回数で決まる)。だれが見ても同じ中身で、クッキーも本人の情報も持たない。
+const ART_FOLDERS = ["brand", "diagnosis-v6", "dna", "gamer-type-v6", "lp", "rank-badges", "top", "top-a"];
+const headerRules = (host) => config.headers.filter(({ has }) => JSON.stringify(has) === JSON.stringify([{ type: "host", value: host }]));
+const asObject = (entry) => Object.fromEntries(entry.headers.map(({ key, value }) => [key, value]));
+// "/:name(正規表現)" と "/:path*" だけを読む (この設定で使う形)
+const headerMatcher = (source) => new RegExp(`^${source.replace(/^\/:\w+\((.*?)\)\/:path\*$/, "/(?:$1)(?:/.*)?").replace(/^\/:path\((.*)\)$/, "/$1")}$`);
+
+test("relayed pages are never cached by links (the Web has per-user pages); only the bundled art is, for 10 minutes", () => {
   for (const host of ["playnavi.app", PREVIEW_HOST]) {
-    const entry = config.headers.find(({ source, has }) => source === GATEWAY_SOURCE && JSON.stringify(has) === JSON.stringify([{ type: "host", value: host }]));
-    const headers = Object.fromEntries(entry.headers.map(({ key, value }) => [key, value]));
-    assert.deepEqual(headers, { "x-vercel-enable-rewrite-caching": "0", "CDN-Cache-Control": "no-store", "Vercel-CDN-Cache-Control": "no-store" });
+    const rules = headerRules(host);
+    assert.equal(rules.length, 2);
+    const off = rules.find((entry) => asObject(entry)["x-vercel-enable-rewrite-caching"] === "0");
+    const on = rules.find((entry) => asObject(entry)["x-vercel-enable-rewrite-caching"] === "1");
+    assert.deepEqual(asObject(off), { "x-vercel-enable-rewrite-caching": "0", "CDN-Cache-Control": "no-store", "Vercel-CDN-Cache-Control": "no-store" });
+    // 10 分: 配備の瞬間に「無い」(404) を拾っても長く残さない。Vary: 圧縮した svg を、圧縮を読めない相手に返さない
+    assert.deepEqual(asObject(on), { "x-vercel-enable-rewrite-caching": "1", "Vercel-CDN-Cache-Control": "max-age=600", Vary: "Accept-Encoding" });
+    const [offRe, onRe] = [headerMatcher(off.source), headerMatcher(on.source)];
+    // 中継する住所は、必ずどちらか 1 つだけに当たる
+    const pages = ["/", "/game/42", "/login", "/auth/callback", "/me", "/users/uuid", "/users/uuid/logs/1", "/settings", "/topics", "/top-ab", "/brands", "/media/sign/a/b", "/_next/static/immutable/chunks/a.js", "/news/a.webp", "/csp-report"];
+    const art = ART_FOLDERS.flatMap((folder) => [`/${folder}/a.webp`, `/${folder}/r8/b-480.webp`]);
+    for (const path of pages) assert.deepEqual([matcher.test(path), offRe.test(path), onRe.test(path)], [true, true, false], path);
+    for (const path of art) assert.deepEqual([matcher.test(path), offRe.test(path), onRe.test(path)], [true, false, true], path);
   }
 });
 
