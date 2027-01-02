@@ -254,11 +254,16 @@ test("robots.txt is chosen per host: playnavi.app names its sitemap, links keeps
   // Vercel Bot Management) reads only the pages that introduce PlayNavi (top, about, news, press, contact) — the same
   // company pages as web/src/lib/company/links.ts isCompanyPagePath. Game and user pages are not re-crawled by it.
   // Alexa search (Amzn-SearchBot) and user-initiated fetches (Amzn-User) are separate agents and keep the "*" group
-  // (developer.amazon.com/amazonbot). Allow beats Disallow by longest match (RFC 9309 2.2.2), "$" anchors the top page.
+  // (developer.amazon.com/amazonbot).
+  // TASK-20261231-003 (2027-01-03): the same for AhrefsBot (an SEO tool's link index, also used by Ahrefs' own search Yep), GPTBot and ClaudeBot (model training
+  // only). On 2027-01-02 they made 226k, 126k and 114k requests a day (Vercel Firewall > Traffic), each counted twice. The
+  // search and answer agents (OAI-SearchBot, ChatGPT-User, Claude-SearchBot, Claude-User) are separate and keep the "*" group.
+  // "/login?" and "/register?": every page links to them with its own ?next=, so each page used to add two more addresses to
+  // crawl (308k requests a day). The plain /login and /register stay crawlable. Allow beats Disallow by longest match (RFC 9309 2.2.2), "$" anchors the top page.
   assert.equal(
     await readFile(new URL("../robots-playnavi-app.txt", import.meta.url), "utf8"),
-    "User-agent: *\nAllow: /\nDisallow: /auth/\nDisallow: /oauth/\n\n" +
-      "User-agent: Amazonbot\nAllow: /$\nAllow: /about\nAllow: /news\nAllow: /press\nAllow: /contact\nDisallow: /\n\n" +
+    "User-agent: *\nAllow: /\nDisallow: /auth/\nDisallow: /oauth/\nDisallow: /login?\nDisallow: /register?\n\n" +
+      "User-agent: Amazonbot\nUser-agent: AhrefsBot\nUser-agent: GPTBot\nUser-agent: ClaudeBot\nAllow: /$\nAllow: /about\nAllow: /news\nAllow: /press\nAllow: /contact\nDisallow: /\n\n" +
       "Sitemap: https://playnavi.app/sitemap.xml\n",
   );
   assert.equal(await readFile(new URL("../robots-links.txt", import.meta.url), "utf8"), "User-agent: *\nAllow: /\n");
@@ -295,18 +300,23 @@ function robotsAllows(text, agent, path) {
   return best ? best.allow : true;
 }
 
-test("playnavi.app robots.txt: Amazonbot reads only the pages that introduce PlayNavi; other crawlers are unchanged", async () => {
+test("playnavi.app robots.txt: training and SEO-tool crawlers read only the pages that introduce PlayNavi; search, answers and link cards are unchanged", async () => {
   const text = await readFile(new URL("../robots-playnavi-app.txt", import.meta.url), "utf8");
-  for (const path of ["/", "/about", "/news", "/news/2026-12-01-launch", "/press", "/press/files/kit.zip", "/contact"]) {
-    assert.equal(robotsAllows(text, "Amazonbot", path), true, `Amazonbot ${path}`);
+  for (const agent of ["Amazonbot", "AhrefsBot", "GPTBot", "ClaudeBot"]) {
+    for (const path of ["/", "/about", "/news", "/news/2026-12-01-launch", "/press", "/press/files/kit.zip", "/contact"]) {
+      assert.equal(robotsAllows(text, agent, path), true, `${agent} ${path}`);
+    }
+    for (const path of ["/game/1942", "/users/abc", "/catalogs/1", "/recap", "/search?q=mario", "/?ref=x", "/auth/callback", "/login?next=%2Fabout"]) {
+      assert.equal(robotsAllows(text, agent, path), false, `${agent} ${path}`);
+    }
   }
-  for (const path of ["/game/1942", "/users/abc", "/catalogs/1", "/recap", "/search?q=mario", "/?ref=x", "/auth/callback"]) {
-    assert.equal(robotsAllows(text, "Amazonbot", path), false, `Amazonbot ${path}`);
-  }
-  for (const agent of ["Googlebot", "GPTBot", "OAI-SearchBot", "ClaudeBot", "Amzn-SearchBot", "Amzn-User"]) {
-    assert.equal(robotsAllows(text, agent, "/game/1942"), true, `${agent} /game`);
-    assert.equal(robotsAllows(text, agent, "/"), true, `${agent} /`);
-    assert.equal(robotsAllows(text, agent, "/auth/callback"), false, `${agent} /auth`);
+  for (const agent of ["Googlebot", "bingbot", "Applebot", "OAI-SearchBot", "ChatGPT-User", "Claude-SearchBot", "Claude-User", "PerplexityBot", "Amzn-SearchBot", "Amzn-User", "Twitterbot", "facebookexternalhit"]) {
+    for (const path of ["/", "/game/1942", "/game/1942/og/game/opengraph-image", "/users/abc", "/goty", "/login", "/register"]) {
+      assert.equal(robotsAllows(text, agent, path), true, `${agent} ${path}`);
+    }
+    for (const path of ["/auth/callback", "/login?next=%2Fgame%2F1942", "/register?next=%2Fgame%2F1942"]) {
+      assert.equal(robotsAllows(text, agent, path), false, `${agent} ${path}`);
+    }
   }
 });
 

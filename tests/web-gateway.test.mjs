@@ -65,30 +65,52 @@ test("reserved paths stay on links; Web pages go through the relay", () => {
   }
 });
 
-// TASK-20261231-003: links が貯めてよいのは、Web に同梱した絵の置き場 (playnavi-app web/src/lib/http/staticArt.ts の LONG_LIVED_ART と同じ) だけ。
-// 前は絵も貯めず、1 枚ごとに中継と本体の 2 回数わっていた (Vercel の料金は回数で決まる)。だれが見ても同じ中身で、クッキーも本人の情報も持たない。
+// TASK-20261231-003: links が貯めてよいのは、Web に同梱した絵の置き場 (playnavi-app web/src/lib/http/staticArt.ts の LONG_LIVED_ART と同じ) と、
+// 画面を動かす部品 (/_next/static/ の js・css・書体。中身が変わると名前も変わる) だけ。前は全部、中継と本体の 2 回に数わっていた (Vercel の料金は回数で決まる)。
 const ART_FOLDERS = ["brand", "diagnosis-v6", "dna", "gamer-type-v6", "lp", "rank-badges", "top", "top-a"];
-const headerRules = (host) => config.headers.filter(({ has }) => JSON.stringify(has) === JSON.stringify([{ type: "host", value: host }]));
-const asObject = (entry) => Object.fromEntries(entry.headers.map(({ key, value }) => [key, value]));
-// "/:name(正規表現)" と "/:path*" だけを読む (この設定で使う形)
-const headerMatcher = (source) => new RegExp(`^${source.replace(/^\/:\w+\((.*?)\)\/:path\*$/, "/(?:$1)(?:/.*)?").replace(/^\/:path\((.*)\)$/, "/$1")}$`);
+const sourceRegExp = (source) => new RegExp(`^${source.replace(/^\/:path\((.*)\)$/, "/$1")}$`);
+// この設定で使う条件 (host の一致・要求の見出しの正規表現) だけを読む
+const meets = (cond, req) => {
+  const actual = cond.type === "host" ? req.host : req.headers[cond.key];
+  if (actual === undefined) return false;
+  return typeof cond.value === "string" ? cond.value === actual : new RegExp(cond.value.re).test(actual);
+};
+const cachingHeadersFor = (req) => config.headers
+  .filter((rule) => rule.headers.some(({ key }) => key === "x-vercel-enable-rewrite-caching"))
+  .filter((rule) => sourceRegExp(rule.source).test(req.path) && (rule.has ?? []).every((c) => meets(c, req)) && !(rule.missing ?? []).some((c) => meets(c, req)))
+  .map((rule) => Object.fromEntries(rule.headers.map(({ key, value }) => [key, value])));
 
-test("relayed pages are never cached by links (the Web has per-user pages); only the bundled art is, for 10 minutes", () => {
-  for (const host of ["playnavi.app", PREVIEW_HOST]) {
-    const rules = headerRules(host);
-    assert.equal(rules.length, 2);
-    const off = rules.find((entry) => asObject(entry)["x-vercel-enable-rewrite-caching"] === "0");
-    const on = rules.find((entry) => asObject(entry)["x-vercel-enable-rewrite-caching"] === "1");
-    assert.deepEqual(asObject(off), { "x-vercel-enable-rewrite-caching": "0", "CDN-Cache-Control": "no-store", "Vercel-CDN-Cache-Control": "no-store" });
-    // 10 分: 配備の瞬間に「無い」(404) を拾っても長く残さない。Vary: 圧縮した svg を、圧縮を読めない相手に返さない
-    assert.deepEqual(asObject(on), { "x-vercel-enable-rewrite-caching": "1", "Vercel-CDN-Cache-Control": "max-age=600", Vary: "Accept-Encoding" });
-    const [offRe, onRe] = [headerMatcher(off.source), headerMatcher(on.source)];
-    // 中継する住所は、必ずどちらか 1 つだけに当たる
-    const pages = ["/", "/game/42", "/login", "/auth/callback", "/me", "/users/uuid", "/users/uuid/logs/1", "/settings", "/topics", "/top-ab", "/brands", "/media/sign/a/b", "/_next/static/immutable/chunks/a.js", "/news/a.webp", "/csp-report"];
-    const art = ART_FOLDERS.flatMap((folder) => [`/${folder}/a.webp`, `/${folder}/r8/b-480.webp`]);
-    for (const path of pages) assert.deepEqual([matcher.test(path), offRe.test(path), onRe.test(path)], [true, true, false], path);
-    for (const path of art) assert.deepEqual([matcher.test(path), offRe.test(path), onRe.test(path)], [true, false, true], path);
+test("relayed pages are never cached by links (the Web has per-user pages); only the bundled art and the page scripts are", () => {
+  const off = { "x-vercel-enable-rewrite-caching": "0", "CDN-Cache-Control": "no-store", "Vercel-CDN-Cache-Control": "no-store" };
+  // ⛔ 絵には時間 (Vercel-CDN-Cache-Control・CDN-Cache-Control) を書かない。links の指定は本体の「貯めるな」(private, no-store) より強く、
+  // 絵の置き場の無い住所では、本体が開いた人向けに作る「見つかりません」の画面 (頭に本人の番号とアイコン) まで貯めて、次の人へ返していた
+  // (2027-01-03 に本番環境で再現。#84 から)。書かなければ本体の指定に従う: 絵は public, max-age=30 日・無い住所は private, no-store
+  const art = { "x-vercel-enable-rewrite-caching": "1", Vary: "Accept-Encoding" };
+  // 部品は 10 分と書く: 無い部品の答えは本人の中身の無い字だけの 404 で、「1 年残してよい」が付く。配備の瞬間に拾っても長く残さない
+  const script = { ...art, "Vercel-CDN-Cache-Control": "max-age=600" };
+  const BROWSERS = ["gzip, deflate, br, zstd", "gzip, deflate, br", "br", "zstd, br;q=0.5", "br;q=1.0, gzip;q=0.8"];
+  // 2027-01-03 本番環境: 貯めた 1 つは、圧縮の違う相手にもそのまま返っていた (br を読めない相手に br の svg)。だから br を読める相手にだけ貯めた物を返す
+  const WITHOUT_BR = [undefined, "gzip", "identity", "gzip, deflate", "zstd", "brotli", "*"];
+  const pages = [
+    "/", "/game/42", "/login", "/auth/callback", "/me", "/users/uuid", "/users/uuid/logs/1", "/settings", "/topics", "/top-ab", "/brands", "/media/sign/a/b", "/news/a.webp", "/csp-report",
+    "/_next/image", "/_next/staticx/a.js", "/_next/data/a.json", "/_next/static/none", "/_next/static/a.json", "/_next/static/a.js/x", "/_next/static",
+    ...ART_FOLDERS.map((folder) => `/${folder}`),
+  ];
+  const arts = ART_FOLDERS.flatMap((folder) => [`/${folder}/a.webp`, `/${folder}/r8/b-480.avif`, `/${folder}/none`]);
+  const scripts = ["/_next/static/immutable/chunks/a.js", "/_next/static/chunks/a.css", "/_next/static/media/a.woff2"];
+  for (const host of ["playnavi.app", "playnavi-links-git-bridge-task-20261231-003-masanobu-iwasakis-projects.vercel.app"]) {
+    // 中継する住所は、どの頼み方でも、必ずどれか 1 つだけに当たる
+    for (const encoding of [...BROWSERS, ...WITHOUT_BR]) {
+      const headers = encoding === undefined ? {} : { "accept-encoding": encoding };
+      for (const [paths, on] of [[pages, off], [arts, art], [scripts, script]]) {
+        for (const path of paths) {
+          assert.equal(matcher.test(path), true, path);
+          assert.deepEqual(cachingHeadersFor({ host, path, headers }), [BROWSERS.includes(encoding) ? on : off], `${path} ${encoding}`);
+        }
+      }
+    }
   }
+  assert.deepEqual(cachingHeadersFor({ host: "links.playnavilab.com", path: "/_next/static/a.js", headers: { "accept-encoding": "br" } }), []);
 });
 
 test("AI connection (MCP) on playnavi.app goes to the mcp function before the Web relay and the fallback (V5 group 6)", () => {

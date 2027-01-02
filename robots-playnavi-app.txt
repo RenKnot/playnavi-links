@@ -2,8 +2,13 @@ User-agent: *
 Allow: /
 Disallow: /auth/
 Disallow: /oauth/
+Disallow: /login?
+Disallow: /register?
 
 User-agent: Amazonbot
+User-agent: AhrefsBot
+User-agent: GPTBot
+User-agent: ClaudeBot
 Allow: /$
 Allow: /about
 Allow: /news
