@@ -51,3 +51,18 @@
 初回ブラウザ試験ではモバイルUAの既存scheme起動がChrome外部プロトコル表示を待ち、network load待ちがtimeoutした。試験をcommit到達＋実DOM表示待ちへ変更して再確認した。実機アプリ起動を抑止/改変して通したものではない。
 
 確認gatewayでも既存の `/api/share-links/:code` は本番3host限定のまま。他hostのresolverは安全な無効応答になるため、実短縮URLの確認には別途STG専用resolverの存在・host・契約を調査しレビューする。本番EFの許可hostを勝手に増やさない。アンケートAPIも既存origin/DBの固定組合せを維持しており、任意確認hostでのログイン/投稿が通るとは扱わない。この生成だけで全経路が実確認できるとは報告しない。
+
+## 受け口 (中継) が覚えてよい物 (TASK-20261231-003、2027-01-03)
+
+playnavi.app への頼みは、受け口 (playnavi-links) と本体 (playnavi-web) の 2 回に数わる。Vercel の料金は回数で決まるので、だれが見ても同じ物だけを受け口に覚えさせている (`vercel.json` の `x-vercel-enable-rewrite-caching`)。
+
+| 住所 | 覚えるか | 時間の決め方 |
+|---|---|---|
+| ページの HTML・写真・ログインの住所など、下の 2 つの外の全部 | 覚えない | `0` と `no-store` |
+| 同梱の絵の 8 つの置き場 (`/top/` など) | 覚える | **受け口には時間を書かない。** 本体の指定に従う (絵は 30 日・無い住所は `private, no-store`) |
+| 画面を動かす部品 (`/_next/static/` の js・css・書体) | 覚える | 受け口に 10 分と書く (無い部品の 404 にも「1 年」が付いて返るため) |
+
+- ⛔ 絵やページの決まりに `CDN-Cache-Control`・`Vercel-CDN-Cache-Control` で時間を書かない。受け口の時間は本体の `private, no-store` より強い。#84 で絵に 10 分と書いた時は、無い住所で本体が開いた人向けに作る「見つかりません」の画面まで覚え、次の人へ返していた。
+- 覚えた物は、圧縮の違う相手にもそのまま返る。だから `accept-encoding` に br がある相手にだけ返す。
+- 決まりを変えたら、本番環境で「無い住所を 2 回」「br・gzip・圧縮なしの 3 通り」を curl で見て、`x-vercel-cache` と `content-encoding` を確かめる。
+- 試験は `tests/web-gateway.test.mjs` の「relayed pages are never cached by links …」。
